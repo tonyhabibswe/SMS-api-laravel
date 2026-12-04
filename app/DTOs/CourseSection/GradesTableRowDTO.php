@@ -18,7 +18,8 @@ class GradesTableRowDTO
         public ?string $curvedLetterGrade,
         public ?string $majorName = null, // The major the student enrolled under
         public float $passingGrade = GradebookCalculator::DEFAULT_PASSING_GRADE,
-        public ?array $needed = null // Preview only: GradebookCalculator::neededGrade() for the chosen item
+        public ?array $needed = null, // Preview only: GradebookCalculator::neededGrade() for the chosen item
+        public ?array $neededWithoutCurve = null // Preview only: the same for the final grade before the curve
     ) {}
 
     public function toArray(): array
@@ -36,6 +37,7 @@ class GradesTableRowDTO
             'majorName' => $this->majorName,
             'passingGrade' => $this->passingGrade,
             'needed' => $this->needed,
+            'neededWithoutCurve' => $this->neededWithoutCurve,
         ]);
     }
 }
