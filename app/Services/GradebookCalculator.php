@@ -231,18 +231,20 @@ class GradebookCalculator
      * steps of 0.01 like the grades themselves, with the other students' final
      * grades as they are. The curved grade is the one compared with the mark
      * (without a curve it's the final grade), and the class average behind the
-     * curve includes this student's new final grade.
+     * curve includes this student's new final grade. With $withCurve false, the
+     * final grade before the curve is compared instead.
      *
      * @param array<int, float|null> $values The student's grades by item id.
      * @param int $itemId The item to find the grade for.
      * @param float $passingGrade
      * @param array<float|null> $otherFinalGrades The other students' final grades.
+     * @param bool $withCurve Whether the curve counts towards the mark.
      * @return array{status: string, value: float|null, best: float|null}
      *         status "passing": passes even with 0 on the item.
      *         status "needed": value is the lowest grade that passes.
      *         status "cannot": full marks don't pass either; best is the grade they give.
      */
-    public function neededGrade(array $values, int $itemId, float $passingGrade, array $otherFinalGrades): array
+    public function neededGrade(array $values, int $itemId, float $passingGrade, array $otherFinalGrades, bool $withCurve = true): array
     {
         $maxCents = (int) round($this->maxPoints($itemId) * 100);
 
@@ -251,7 +253,7 @@ class GradebookCalculator
             return $this->studentGrades($values)['finalGrade'];
         };
         $passes = fn (float $finalGrade): bool =>
-            $this->comparedGrade($finalGrade, $otherFinalGrades) >= $passingGrade;
+            $this->comparedGrade($finalGrade, $otherFinalGrades, $withCurve) >= $passingGrade;
 
         $lowest = $finalGradeWith(0);
         if ($passes($lowest)) {
@@ -290,20 +292,25 @@ class GradebookCalculator
         return [
             'status' => 'cannot',
             'value' => null,
-            'best' => $this->comparedGrade($highest, $otherFinalGrades),
+            'best' => $this->comparedGrade($highest, $otherFinalGrades, $withCurve),
         ];
     }
 
     /**
      * The grade compared with a passing mark: the curved grade, with this final
-     * grade counted in the class average.
+     * grade counted in the class average, or without the curve the final grade.
      *
      * @param float $finalGrade
      * @param array<float|null> $otherFinalGrades
+     * @param bool $withCurve
      * @return float
      */
-    protected function comparedGrade(float $finalGrade, array $otherFinalGrades): float
+    protected function comparedGrade(float $finalGrade, array $otherFinalGrades, bool $withCurve): float
     {
+        if (!$withCurve) {
+            return $finalGrade;
+        }
+
         $classAverage = $this->classAverage([...$otherFinalGrades, $finalGrade]);
 
         return $this->curvedGrade($finalGrade, $this->curveAdjustment($classAverage));

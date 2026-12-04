@@ -192,7 +192,7 @@ class GradeService
     /**
      * Get the grades table as it would be with some grades changed, saving
      * nothing. With an item, each row also gives the lowest grade the student
-     * needs on it to reach their passing mark.
+     * needs on it to reach their passing mark, with the curve and without it.
      *
      * @param int $courseSectionId
      * @param array $grades Grades to use instead of the saved ones:
@@ -363,7 +363,8 @@ class GradeService
         }
 
         // The lowest grade each student needs on the item, with everyone else's
-        // final grade as it is
+        // final grade as it is: for the curved grade, and for the final grade
+        // before the curve
         if ($neededItemId !== null) {
             foreach ($rows as $index => $row) {
                 if ($row->finalGrade === null) {
@@ -377,6 +378,13 @@ class GradeService
                     $neededItemId,
                     $row->passingGrade,
                     $otherFinalGrades
+                );
+                $row->neededWithoutCurve = $calculator->neededGrade(
+                    $valuesByEnrollment[$row->enrollmentId],
+                    $neededItemId,
+                    $row->passingGrade,
+                    $otherFinalGrades,
+                    withCurve: false
                 );
             }
         }

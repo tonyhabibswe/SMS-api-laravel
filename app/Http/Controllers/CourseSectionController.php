@@ -308,7 +308,7 @@ class CourseSectionController extends Controller
      * @OA\Post(
      *     path="/api/course-sections/{courseSectionId}/grades/preview",
      *     summary="Preview the grades table with some grades changed, saving nothing",
-     *     description="Returns the grades table calculated as if the given grades replaced the saved ones. With neededItemId, each row's needed says the lowest grade on that item that reaches the student's passing mark (their major's passing grade for the course and semester, otherwise 60), compared with the curved grade.",
+     *     description="Returns the grades table calculated as if the given grades replaced the saved ones. With neededItemId, each row's needed says the lowest grade on that item that reaches the student's passing mark (their major's passing grade for the course and semester, otherwise 60), compared with the curved grade, and neededWithoutCurve says the same for the final grade before the curve.",
      *     tags={"Course Sections", "Grades"},
      *     @OA\Parameter(
      *         name="courseSectionId",
@@ -340,7 +340,7 @@ class CourseSectionController extends Controller
      *             @OA\Property(
      *                 property="data",
      *                 type="object",
-     *                 description="The same shape as the grades table. Each row also has needed: {status: passing|needed|cannot, value, best}, or null for W, UW and I.",
+     *                 description="The same shape as the grades table. Each row also has needed and neededWithoutCurve: {status: passing|needed|cannot, value, best}, or null for W, UW and I.",
      *                 @OA\Property(property="columns", type="array", @OA\Items(type="object")),
      *                 @OA\Property(property="rows", type="array", @OA\Items(type="object"))
      *             )
