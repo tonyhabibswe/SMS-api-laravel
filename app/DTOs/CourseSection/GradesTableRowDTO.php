@@ -19,7 +19,8 @@ class GradesTableRowDTO
         public ?string $majorName = null, // The major the student enrolled under
         public float $passingGrade = GradebookCalculator::DEFAULT_PASSING_GRADE,
         public ?array $needed = null, // Preview only: GradebookCalculator::neededGrade() for the chosen item
-        public ?array $neededWithoutCurve = null // Preview only: the same for the final grade before the curve
+        public ?array $neededWithoutCurve = null, // Preview only: the same for the final grade before the curve
+        public ?array $gradeRowItemIds = null // For the Excel export, not in toArray(): the items the student has a grade row for
     ) {}
 
     public function toArray(): array
