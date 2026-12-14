@@ -65,8 +65,11 @@ class CourseSectionRepository
             return null;
         }
 
-        $courseSection->section_code = $dto->sectionCode;
-        
+        // Not sent keeps the section code
+        if ($dto->sectionCode !== null) {
+            $courseSection->section_code = $dto->sectionCode;
+        }
+
         // Not sent keeps the curve; sent as null removes it
         if ($dto->curveSent) {
             $courseSection->curve = $dto->curve?->toArray();

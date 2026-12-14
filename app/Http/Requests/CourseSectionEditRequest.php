@@ -23,7 +23,9 @@ class CourseSectionEditRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'sectionCode' => 'required|string|max:2',
+            // Left out keeps the section code, so the gradebook can save the
+            // curve on its own
+            'sectionCode' => 'sometimes|required|string|max:2',
             // The old field, until the UI sends curve: AVERAGE_BASED keeps the
             // section's curve, or gives one without a curve the class-average
             // curve it stood for. curve wins when both are sent.
