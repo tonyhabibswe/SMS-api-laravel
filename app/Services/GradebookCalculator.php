@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Helpers\LetterGradeHelper;
+use App\Services\Curves\Curve;
 
 /**
  * The gradebook's calculations for one course section, with no database access,
@@ -41,9 +42,9 @@ class GradebookCalculator
     /**
      * @param iterable $categories The section's GradeableCategory models in table
      *        order, with their gradeableItems loaded.
-     * @param string|null $curveAlgorithm The section's curve: AVERAGE_BASED, or null for none.
+     * @param Curve|null $curve The section's curve, or null for none.
      */
-    public function __construct(iterable $categories, protected ?string $curveAlgorithm)
+    public function __construct(iterable $categories, protected ?Curve $curve)
     {
         foreach ($categories as $category) {
             $this->categories[$category->id] = [
@@ -191,39 +192,29 @@ class GradebookCalculator
     }
 
     /**
-     * Points the curve adds for a class average. AVERAGE_BASED adds 1 from 80,
-     * 2 from 75, 3 from 70 and 4 below that. Without a curve, nothing.
+     * Whether the section has a curve.
      */
-    public function curveAdjustment(float $classAverage): float
+    public function hasCurve(): bool
     {
-        if ($this->curveAlgorithm !== 'AVERAGE_BASED') {
-            return 0.0;
-        }
-
-        if ($classAverage >= 80.00) {
-            return 1.0;
-        }
-        if ($classAverage >= 75.00) {
-            return 2.0;
-        }
-        if ($classAverage >= 70.00) {
-            return 3.0;
-        }
-
-        return 4.0;
+        return $this->curve !== null;
     }
 
     /**
-     * A final grade after the curve: rounded to a whole number, plus the
-     * adjustment, at most 100. Without a curve it stays as it is.
+     * Points the curve adds at a class average. Without a curve, nothing.
      */
-    public function curvedGrade(float $finalGrade, float $adjustment): float
+    public function curveAdjustment(float $classAverage): float
     {
-        if ($this->curveAlgorithm !== 'AVERAGE_BASED') {
-            return $finalGrade;
-        }
+        return $this->curve?->pointsFor($classAverage) ?? 0.0;
+    }
 
-        return min(round($finalGrade, 0) + $adjustment, 100.00);
+    /**
+     * A final grade after the curve, at a class average: a whole number, at
+     * most 100 and never below the final grade. Without a curve it stays as it
+     * is.
+     */
+    public function curvedGrade(float $finalGrade, float $classAverage): float
+    {
+        return $this->curve?->apply($finalGrade, $classAverage) ?? $finalGrade;
     }
 
     /**
@@ -313,6 +304,6 @@ class GradebookCalculator
 
         $classAverage = $this->classAverage([...$otherFinalGrades, $finalGrade]);
 
-        return $this->curvedGrade($finalGrade, $this->curveAdjustment($classAverage));
+        return $this->curvedGrade($finalGrade, $classAverage);
     }
 }

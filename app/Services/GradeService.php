@@ -15,6 +15,7 @@ use App\Repositories\GradeRepository;
 use App\Repositories\GradeableCategoryRepository;
 use App\Repositories\CoursePassingGradeRepository;
 use App\Repositories\CourseSectionRepository;
+use App\Services\Curves\Curve;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -190,30 +191,37 @@ class GradeService
     }
 
     /**
-     * Get the grades table as it would be with some grades changed, saving
-     * nothing. With an item, each row also gives the lowest grade the student
-     * needs on it to reach their passing mark, with the curve and without it.
+     * Get the grades table as it would be with some grades changed, or with
+     * another curve, saving nothing. With an item, each row also gives the
+     * lowest grade the student needs on it to reach their passing mark, with the
+     * curve and without it.
      *
      * @param int $courseSectionId
      * @param array $grades Grades to use instead of the saved ones:
      *        [['enrollmentId' => int, 'gradeableItemId' => int, 'gradeValue' => float|null], ...]
      *        A null gradeValue means not graded.
      * @param int|null $neededItemId The item to give the needed grade on.
+     * @param Curve|false|null $curve A curve to use instead of the section's,
+     *        null for none, or false for the section's own.
      * @return GradesTableDTO
      * @throws ModelNotFoundException if the course section doesn't exist.
      * @throws ValidationException if a grade or the item isn't in the course
      *         section, or a grade is above the item's max points.
      */
-    public function previewGradesTable(int $courseSectionId, array $grades, ?int $neededItemId = null): GradesTableDTO
+    public function previewGradesTable(int $courseSectionId, array $grades, ?int $neededItemId = null, Curve|false|null $curve = false): GradesTableDTO
     {
-        return $this->buildGradesTable($courseSectionId, $grades, $neededItemId);
+        return $this->buildGradesTable($courseSectionId, $grades, $neededItemId, $curve);
     }
 
     /**
      * Build the grades table from the saved grades, with some replaced for a
-     * preview. GradebookCalculator does every calculation.
+     * preview, and the section's curve or a preview's. GradebookCalculator does
+     * every calculation.
+     *
+     * @param Curve|false|null $curve The curve to use, null for none, or false
+     *        for the section's own.
      */
-    protected function buildGradesTable(int $courseSectionId, array $changedGrades = [], ?int $neededItemId = null): GradesTableDTO
+    protected function buildGradesTable(int $courseSectionId, array $changedGrades = [], ?int $neededItemId = null, Curve|false|null $curve = false): GradesTableDTO
     {
         // Retrieve course section with relations
         $courseSection = $this->courseSectionRepository->getCourseSectionWithRelations($courseSectionId);
@@ -224,7 +232,10 @@ class GradeService
 
         // Retrieve categories with items ordered for table
         $categories = $this->categoryRepository->getCategoriesWithItemsByCourseSectionOrderedForTable($courseSectionId);
-        $calculator = new GradebookCalculator($categories, $courseSection->curve_algorithm);
+        if ($curve === false) {
+            $curve = Curve::fromArray($courseSection->curve);
+        }
+        $calculator = new GradebookCalculator($categories, $curve);
 
         // Each student's grades by item id, in grade id order, with the preview's
         // changes in place of the saved grades
@@ -292,9 +303,11 @@ class GradeService
         // Add letter grade column
         $columns[] = new GradesTableColumnDTO('letterGrade', 'Letter Grade', 'calculated');
 
-        // Add curved grade columns
-        $columns[] = new GradesTableColumnDTO('curvedFinalGrade', 'Curved Final Grade', 'calculated');
-        $columns[] = new GradesTableColumnDTO('curvedLetterGrade', 'Curved Letter Grade', 'calculated');
+        // Add curved grade columns, only when there's a curve
+        if ($calculator->hasCurve()) {
+            $columns[] = new GradesTableColumnDTO('curvedFinalGrade', 'Curved Final Grade', 'calculated');
+            $columns[] = new GradesTableColumnDTO('curvedLetterGrade', 'Curved Letter Grade', 'calculated');
+        }
 
         // Always include all enrollments (removed includeInactive filter)
         $enrollments = $courseSection->courseEnrollments;
@@ -359,7 +372,7 @@ class GradeService
                 continue;
             }
 
-            $row->curvedFinalGrade = $calculator->curvedGrade($row->finalGrade, $curveAdjustment);
+            $row->curvedFinalGrade = $calculator->curvedGrade($row->finalGrade, $classAverage);
             $row->curvedLetterGrade = LetterGradeHelper::calculate($row->curvedFinalGrade);
         }
 
@@ -397,7 +410,9 @@ class GradeService
             semesterName: $courseSection->semester->name ?? '',
             totalStudents: count($rows),
             classAverage: $classAverage,
-            curveAlgorithm: $courseSection->curve_algorithm,
+            curve: $curve?->toArray(),
+            // The old field, until the UI reads curve: any curve is AVERAGE_BASED
+            curveAlgorithm: $curve !== null ? 'AVERAGE_BASED' : null,
             curveAdjustment: $curveAdjustment,
             columns: $columns,
             rows: $rows

@@ -11,9 +11,12 @@ class CourseSectionListDTO
     public string $sectionCode;
     public ?string $room;
     public ?array $session;
+    // The curve's settings (see App\Services\Curves\Curve), or null for none
+    public ?array $curve;
+    // The old field, until the UI reads curve: AVERAGE_BASED with any curve
     public ?string $curveAlgorithm;
 
-    public function __construct(int $id, string $code, string $name, string $time, string $sectionCode, ?string $room, ?array $session = null, ?string $curveAlgorithm = null)
+    public function __construct(int $id, string $code, string $name, string $time, string $sectionCode, ?string $room, ?array $session = null, ?array $curve = null)
     {
         $this->id           = $id;
         $this->code         = $code;
@@ -22,7 +25,8 @@ class CourseSectionListDTO
         $this->sectionCode = $sectionCode;
         $this->session      = $session;
         $this->room        = $room;
-        $this->curveAlgorithm = $curveAlgorithm;
+        $this->curve = $curve;
+        $this->curveAlgorithm = $curve !== null ? 'AVERAGE_BASED' : null;
     }
 
     /**
@@ -48,7 +52,7 @@ class CourseSectionListDTO
             $courseSection->section_code,
             $sessionData["room"] ?? null,
             $sessionData,
-            $courseSection->curve_algorithm
+            $courseSection->curve
         );
     }
 }
