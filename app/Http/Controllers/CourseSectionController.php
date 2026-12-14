@@ -17,6 +17,8 @@ use App\Http\Requests\CourseSection\GetGradesTableRequest;
 use App\Http\Requests\CourseSection\PreviewGradesTableRequest;
 use App\Services\CourseSectionService;
 use App\Services\CourseSessionService;
+use App\Services\Curves\ClassAverageCurve;
+use App\Services\Curves\Curve;
 use App\Services\StudentAttendanceService;
 use App\Services\StudentImportService;
 use App\Services\GradeService;
@@ -57,6 +59,11 @@ class CourseSectionController extends Controller
      */
     public function create(CourseSectionCreateRequest $request): JsonResponse
     {
+        // curve, or the old curveAlgorithm until the UI sends curve
+        $curve = $request->has('curve')
+            ? Curve::fromArray($request->validated('curve'))
+            : ($request->curveAlgorithm === 'AVERAGE_BASED' ? ClassAverageCurve::averageBased() : null);
+
         // Build the DTO from validated request data.
         $dto = new CourseSectionCreateDTO(
             $request->semesterId,
@@ -66,7 +73,7 @@ class CourseSectionController extends Controller
             $request->startSessionTime,
             $request->endSessionTime,
             $request->room,
-            $request->curveAlgorithm
+            $curve
         );
 
         try {
@@ -92,7 +99,9 @@ class CourseSectionController extends Controller
             $id,
             $request->sectionCode,
             $request->curveAlgorithm,
-            $request->has('curveAlgorithm')
+            $request->has('curveAlgorithm'),
+            Curve::fromArray($request->validated('curve')),
+            $request->has('curve')
         );
 
         // Call the service layer to update the course section.
@@ -267,6 +276,15 @@ class CourseSectionController extends Controller
      *                 @OA\Property(property="courseName", type="string", example="CSC 210 - Data Structures"),
      *                 @OA\Property(property="semesterName", type="string", example="Fall 2023"),
      *                 @OA\Property(property="totalStudents", type="integer", example=25),
+     *                 @OA\Property(property="classAverage", type="number", example=76.45),
+     *                 @OA\Property(
+     *                     property="curve",
+     *                     type="object",
+     *                     nullable=true,
+     *                     description="The section's curve, or null for none: {type: FIXED, points} for the same points for everyone, or {type: CLASS_AVERAGE, rules: [{min, points}], otherwise} for the points of the first rule, from the highest min down, that the class average reaches. Without a curve the table has no curved columns.",
+     *                     example={"type": "FIXED", "points": 2}
+     *                 ),
+     *                 @OA\Property(property="curveAdjustment", type="number", example=2, description="The points the curve adds at the class average, 0 without a curve"),
      *                 @OA\Property(property="columns", type="array", @OA\Items(type="object")),
      *                 @OA\Property(property="rows", type="array", @OA\Items(type="object"))
      *             )
@@ -307,8 +325,8 @@ class CourseSectionController extends Controller
     /**
      * @OA\Post(
      *     path="/api/course-sections/{courseSectionId}/grades/preview",
-     *     summary="Preview the grades table with some grades changed, saving nothing",
-     *     description="Returns the grades table calculated as if the given grades replaced the saved ones. With neededItemId, each row's needed says the lowest grade on that item that reaches the student's passing mark (their major's passing grade for the course and semester, otherwise 60), compared with the curved grade, and neededWithoutCurve says the same for the final grade before the curve.",
+     *     summary="Preview the grades table with some grades or the curve changed, saving nothing",
+     *     description="Returns the grades table calculated as if the given grades replaced the saved ones, and with curve as if the section had that curve. With neededItemId, each row's needed says the lowest grade on that item that reaches the student's passing mark (their major's passing grade for the course and semester, otherwise 60), compared with the curved grade, and neededWithoutCurve says the same for the final grade before the curve.",
      *     tags={"Course Sections", "Grades"},
      *     @OA\Parameter(
      *         name="courseSectionId",
@@ -328,7 +346,14 @@ class CourseSectionController extends Controller
      *                     @OA\Property(property="gradeValue", type="number", nullable=true, example=70)
      *                 )
      *             ),
-     *             @OA\Property(property="neededItemId", type="integer", nullable=true, example=3)
+     *             @OA\Property(property="neededItemId", type="integer", nullable=true, example=3),
+     *             @OA\Property(
+     *                 property="curve",
+     *                 type="object",
+     *                 nullable=true,
+     *                 description="A curve to use instead of the section's: {type: FIXED, points} for the same points for everyone, or {type: CLASS_AVERAGE, rules: [{min, points}], otherwise} for the points of the first rule, from the highest min down, that the class average reaches. Null tries no curve; left out, the section's curve is used.",
+     *                 example={"type": "CLASS_AVERAGE", "rules": {{"min": 80, "points": 1}, {"min": 75, "points": 2}}, "otherwise": 3}
+     *             )
      *         )
      *     ),
      *     @OA\Response(
@@ -367,7 +392,9 @@ class CourseSectionController extends Controller
             $gradesTableDTO = $this->gradeService->previewGradesTable(
                 $courseSectionId,
                 $validated['grades'] ?? [],
-                $validated['neededItemId'] ?? null
+                $validated['neededItemId'] ?? null,
+                // A curve to try instead of the saved one; null tries no curve
+                array_key_exists('curve', $validated) ? Curve::fromArray($validated['curve']) : false
             );
 
             $responseDTO = new SuccessResponseDTO(

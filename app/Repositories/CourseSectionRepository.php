@@ -4,6 +4,7 @@ namespace App\Repositories;
 
 use App\DTOs\CourseSection\CourseSectionEditDTO;
 use App\Models\CourseSection;
+use App\Services\Curves\ClassAverageCurve;
 use Illuminate\Support\Collection;
 
 class CourseSectionRepository
@@ -64,11 +65,22 @@ class CourseSectionRepository
             return null;
         }
 
-        $courseSection->section_code = $dto->sectionCode;
-        
+        // Not sent keeps the section code
+        if ($dto->sectionCode !== null) {
+            $courseSection->section_code = $dto->sectionCode;
+        }
+
         // Not sent keeps the curve; sent as null removes it
-        if ($dto->curveAlgorithmSent) {
-            $courseSection->curve_algorithm = $dto->curveAlgorithm;
+        if ($dto->curveSent) {
+            $courseSection->curve = $dto->curve?->toArray();
+        } elseif ($dto->curveAlgorithmSent) {
+            // The old field: AVERAGE_BASED keeps the section's curve, or gives
+            // one without a curve the class-average curve it stood for
+            if ($dto->curveAlgorithm === null) {
+                $courseSection->curve = null;
+            } elseif ($courseSection->curve === null) {
+                $courseSection->curve = ClassAverageCurve::averageBased()->toArray();
+            }
         }
         
         $courseSection->save();

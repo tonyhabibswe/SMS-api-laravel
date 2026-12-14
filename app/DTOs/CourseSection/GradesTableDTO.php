@@ -14,7 +14,8 @@ class GradesTableDTO
         public string $semesterName,
         public int $totalStudents,
         public float $classAverage,
-        public ?string $curveAlgorithm,
+        public ?array $curve, // The curve's settings (see App\Services\Curves\Curve), or null for none
+        public ?string $curveAlgorithm, // The old field: AVERAGE_BASED with any curve
         public float $curveAdjustment,
         public array $columns,
         public array $rows
@@ -28,6 +29,7 @@ class GradesTableDTO
             'semesterName' => $this->semesterName,
             'totalStudents' => $this->totalStudents,
             'classAverage' => $this->classAverage,
+            'curve' => $this->curve,
             'curveAlgorithm' => $this->curveAlgorithm,
             'curveAdjustment' => $this->curveAdjustment,
             'columns' => array_map(fn($col) => $col->toArray(), $this->columns),
