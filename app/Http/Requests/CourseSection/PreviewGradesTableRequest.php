@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\CourseSection;
 
+use App\Services\Curves\Curve;
 use Illuminate\Foundation\Http\FormRequest;
 
 class PreviewGradesTableRequest extends FormRequest
@@ -30,6 +31,8 @@ class PreviewGradesTableRequest extends FormRequest
             // null tries the grade as not graded
             'grades.*.gradeValue' => ['present', 'nullable', 'numeric', 'min:0', 'decimal:0,2'],
             'neededItemId' => ['nullable', 'integer'],
+            // A curve to try instead of the saved one; null tries no curve
+            ...Curve::validationRules(),
         ];
     }
 
@@ -39,6 +42,7 @@ class PreviewGradesTableRequest extends FormRequest
     public function messages(): array
     {
         return [
+            ...Curve::validationMessages(),
             'grades.array' => 'Grades must be an array.',
             'grades.*.enrollmentId.required' => 'Enrollment ID is required for each grade.',
             'grades.*.gradeableItemId.required' => 'Gradeable item ID is required for each grade.',
@@ -46,6 +50,14 @@ class PreviewGradesTableRequest extends FormRequest
             'grades.*.gradeValue.numeric' => 'Grade value must be a number.',
             'grades.*.gradeValue.min' => 'Grade value must be at least 0.',
         ];
+    }
+
+    /**
+     * Get custom attribute names for the other messages.
+     */
+    public function attributes(): array
+    {
+        return Curve::validationAttributes();
     }
 
     /**
