@@ -338,6 +338,7 @@ class GradeService
                 studentName: trim(($enrollment->student->first_name ?? '') . ' ' . ($enrollment->student->last_name ?? '')),
                 enrollmentStatus: $enrollment->status_id == 1 ? 'active' : 'inactive',
                 grades: $grades,
+                gradeRowItemIds: array_keys($values),
                 finalGrade: $finalGrade,
                 letterGrade: $letterGrade,
                 curvedFinalGrade: $finalGrade,
