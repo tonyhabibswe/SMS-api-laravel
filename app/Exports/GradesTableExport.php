@@ -16,6 +16,7 @@ use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use App\Services\Curves\Curve;
 
 // Laravel Excel 4 only exports classes implementing Export, which WithMultipleSheets does not extend
 class GradesTableExport implements Export, WithMultipleSheets
@@ -42,13 +43,41 @@ class GradesTableExport implements Export, WithMultipleSheets
 
 class GradesSheet implements FromArray, ShouldAutoSize, WithEvents, WithTitle
 {
+    /**
+     * The summary next to the table describes the curve from this row down.
+     */
+    private const CURVE_FIRST_ROW = 5;
+
     protected GradesTableDTO $gradesTableDTO;
     protected $courseSection;
+    protected ?Curve $curve;
 
     public function __construct(GradesTableDTO $gradesTableDTO, $courseSection = null)
     {
         $this->gradesTableDTO = $gradesTableDTO;
         $this->courseSection = $courseSection;
+        $this->curve = Curve::fromArray($gradesTableDTO->curve);
+    }
+
+    /**
+     * The label and value columns of the summary next to the table, which
+     * leaves one empty column after it.
+     *
+     * @return array{0: int, 1: int}
+     */
+    protected function summaryColumnIndices(): array
+    {
+        $labelColumnIndex = count($this->gradesTableDTO->columns) + 2;
+
+        return [$labelColumnIndex, $labelColumnIndex + 1];
+    }
+
+    /**
+     * The summary row of the points the curve adds, under its description.
+     */
+    protected function curvePointsRow(): int
+    {
+        return self::CURVE_FIRST_ROW + count($this->curve?->describe() ?? []);
     }
 
     public function title(): string
@@ -133,10 +162,13 @@ class GradesSheet implements FromArray, ShouldAutoSize, WithEvents, WithTitle
                                 }
                             }
 
-                            if ($finalGradeColumnIndex && $this->gradesTableDTO->curveAlgorithm === 'AVERAGE_BASED') {
+                            // The final grade plus the summary's points added,
+                            // rounded and at most 100, like the gradebook
+                            if ($finalGradeColumnIndex && $this->curve) {
                                 $finalGradeRef = Coordinate::stringFromColumnIndex($finalGradeColumnIndex) . $excelRowNumber;
-                                $curveAdjustment = $this->gradesTableDTO->curveAdjustment ?? 0;
-                                $formula = "=MIN({$finalGradeRef}+{$curveAdjustment},100)";
+                                $pointsRef = '$' . Coordinate::stringFromColumnIndex($this->summaryColumnIndices()[1])
+                                    . '$' . $this->curvePointsRow();
+                                $formula = "=MIN(100,ROUND({$finalGradeRef}+{$pointsRef},0))";
                                 $dataRow[] = $formula;
                             } else {
                                 $dataRow[] = $row->curvedFinalGrade ?? '';
@@ -295,9 +327,7 @@ class GradesSheet implements FromArray, ShouldAutoSize, WithEvents, WithTitle
 
                 // Calculate dynamic column positions for averages
                 // Skip one column after the table, then place labels and values
-                $highestColumnIndex = Coordinate::columnIndexFromString($highestColumn);
-                $labelColumnIndex = $highestColumnIndex + 2; // Skip one column
-                $valueColumnIndex = $labelColumnIndex + 1;
+                [$labelColumnIndex, $valueColumnIndex] = $this->summaryColumnIndices();
                 $labelColumn = Coordinate::stringFromColumnIndex($labelColumnIndex);
                 $valueColumn = Coordinate::stringFromColumnIndex($valueColumnIndex);
 
@@ -318,14 +348,36 @@ class GradesSheet implements FromArray, ShouldAutoSize, WithEvents, WithTitle
                     $sheet->setCellValue("{$valueColumn}2", "=IF(COUNTIF({$finalGrades},\">0\")=0,0,ROUND(AVERAGEIF({$finalGrades},\">0\"),2))");
                 }
 
-                // Label column, row 3: "Curved Final Grade"
-                $sheet->setCellValue("{$labelColumn}3", 'Curved Final Grade');
-                $sheet->getStyle("{$labelColumn}3")->getFont()->setBold(true);
+                // Row 3, only with a curve: the average of the curved grades of
+                // the students the class average counts (a final grade above 0),
+                // or 0 if there are none. SUMIF over COUNTIF rather than
+                // AVERAGEIFS, which PhpSpreadsheet saves as _xlfn.AVERAGEIFS and
+                // LibreOffice then can't read
+                if ($curvedFinalGradeColumnIndex && $finalGradeColumnIndex) {
+                    $sheet->setCellValue("{$labelColumn}3", 'Curved Final Grade');
+                    $sheet->getStyle("{$labelColumn}3")->getFont()->setBold(true);
 
-                // Value column, row 3: Average of Curved Final Grade column with 2 decimal points
-                if ($curvedFinalGradeColumnIndex) {
-                    $curvedFinalGradeColLetter = Coordinate::stringFromColumnIndex($curvedFinalGradeColumnIndex);
-                    $sheet->setCellValue("{$valueColumn}3", "=ROUND(AVERAGE({$curvedFinalGradeColLetter}2:{$curvedFinalGradeColLetter}{$highestRow}),2)");
+                    $curvedRange = Coordinate::stringFromColumnIndex($curvedFinalGradeColumnIndex) . '2:'
+                        . Coordinate::stringFromColumnIndex($curvedFinalGradeColumnIndex) . $highestRow;
+                    $finalRange = Coordinate::stringFromColumnIndex($finalGradeColumnIndex) . '2:'
+                        . Coordinate::stringFromColumnIndex($finalGradeColumnIndex) . $highestRow;
+                    $sheet->setCellValue("{$valueColumn}3", "=IF(COUNTIF({$finalRange},\">0\")=0,0,ROUND(SUMIF({$finalRange},\">0\",{$curvedRange})/COUNTIF({$finalRange},\">0\"),2))");
+                }
+
+                // From row 5, only with a curve: the curve, then the points it
+                // adds at the class average in row 2, which each curved grade adds
+                if ($this->curve) {
+                    $summaryRow = self::CURVE_FIRST_ROW;
+                    foreach ($this->curve->describe() as [$label, $value]) {
+                        $sheet->setCellValue("{$labelColumn}{$summaryRow}", $label);
+                        $sheet->getStyle("{$labelColumn}{$summaryRow}")->getFont()->setBold(true);
+                        $sheet->setCellValue("{$valueColumn}{$summaryRow}", $value);
+                        $summaryRow++;
+                    }
+
+                    $sheet->setCellValue("{$labelColumn}{$summaryRow}", 'Points added');
+                    $sheet->getStyle("{$labelColumn}{$summaryRow}")->getFont()->setBold(true);
+                    $sheet->setCellValue("{$valueColumn}{$summaryRow}", $this->curve->pointsCell('$' . $valueColumn . '$2'));
                 }
 
                 // Auto-fit all columns including the new average columns

@@ -14,7 +14,11 @@ class CourseSection extends Model
         'semester_id',
         'section_code',
         'time',
-        'curve_algorithm', // Curve algorithm to apply: NULL (no curve), AVERAGE_BASED, etc.
+        'curve', // The curve's settings, or NULL for no curve: see App\Services\Curves\Curve
+    ];
+
+    protected $casts = [
+        'curve' => 'array',
     ];
 
     public function course()

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Services\Curves\Curve;
 use Illuminate\Foundation\Http\FormRequest;
 
 class CourseSectionCreateRequest extends FormRequest
@@ -30,7 +31,26 @@ class CourseSectionCreateRequest extends FormRequest
             'startSessionTime' => 'required|date_format:H:i',
             'endSessionTime' => 'required|date_format:H:i|after:start_session_time',
             'room' => 'required|string|max:100',
+            // The old field, until the UI sends curve: AVERAGE_BASED is the
+            // class-average curve it stood for. curve wins when both are sent.
             'curveAlgorithm' => 'nullable|string|in:AVERAGE_BASED',
+            ...Curve::validationRules(),
         ];
+    }
+
+    /**
+     * Get custom validation messages.
+     */
+    public function messages(): array
+    {
+        return Curve::validationMessages();
+    }
+
+    /**
+     * Get custom attribute names for the other messages.
+     */
+    public function attributes(): array
+    {
+        return Curve::validationAttributes();
     }
 }
