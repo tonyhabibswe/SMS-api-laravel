@@ -2,7 +2,9 @@
 
 namespace App\Exports;
 
+use App\DTOs\CourseSection\GradesTableColumnDTO;
 use App\DTOs\CourseSection\GradesTableDTO;
+use App\DTOs\CourseSection\GradesTableRowDTO;
 use Maatwebsite\Excel\Concerns\Export;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
@@ -89,64 +91,8 @@ class GradesSheet implements FromArray, ShouldAutoSize, WithEvents, WithTitle
                     // Handle null as empty string
                     $dataRow[] = $gradeValue !== null ? $gradeValue : '';
                 } elseif ($column->type === 'category') {
-                    // Category - weighted score with formula
-                    $categoryItemColumns = [];
-                    foreach ($this->gradesTableDTO->columns as $idx => $col) {
-                        if ($col->type === 'gradeableItem' && $col->categoryId === $column->categoryId) {
-                            $categoryItemColumns[] = [
-                                'columnIndex' => $idx + 1,
-                                'columnLetter' => Coordinate::stringFromColumnIndex($idx + 1),
-                                'maxPoints' => $col->maxPoints
-                            ];
-                        }
-                    }
-
-                    if (!empty($categoryItemColumns)) {
-                        $algorithm = $column->algorithm ?? 'AVERAGE';
-                        $weight = $column->weightPercent;
-
-                        if ($algorithm === 'AVERAGE' || $algorithm === 'PERCENTAGE') {
-                            // Build percentage formulas for each item and average them
-                            $percentageParts = [];
-                            foreach ($categoryItemColumns as $itemCol) {
-                                $itemRef = $itemCol['columnLetter'] . $excelRowNumber;
-                                $maxPoints = $itemCol['maxPoints'];
-                                $percentageParts[] = "({$itemRef}/{$maxPoints}*100)";
-                            }
-                            $avgFormula = implode('+', $percentageParts);
-                            $count = count($categoryItemColumns);
-
-                            $formula = "=ROUND(({$avgFormula})/{$count}*{$weight}/100,2)";
-
-                            $dataRow[] = $formula;
-                        } elseif ($algorithm === 'DROP_LOWEST') {
-                            // Build percentages, drop lowest, then average
-                            $percentageParts = [];
-                            foreach ($categoryItemColumns as $itemCol) {
-                                $itemRef = $itemCol['columnLetter'] . $excelRowNumber;
-                                $maxPoints = $itemCol['maxPoints'];
-                                $percentageParts[] = "({$itemRef}/{$maxPoints}*100)";
-                            }
-
-                            $sumFormula = implode('+', $percentageParts);
-                            $minFormula = 'MIN(' . implode(',', $percentageParts) . ')';
-                            $count = count($percentageParts);
-
-                            if ($count > 1) {
-                                $formula = "=ROUND(({$sumFormula}-{$minFormula})/(" . ($count - 1) . ")*{$weight}/100,2)";
-                            } else {
-                                // Single item - cannot drop
-                                $formula = "=ROUND(({$sumFormula})/{$count}*{$weight}/100,2)";
-                            }
-
-                            $dataRow[] = $formula;
-                        } else {
-                            // Fallback to precomputed value
-                            $dataRow[] = $row->grades[$column->key] ?? '';
-                        }
-                    } else {
-                        $dataRow[] = $row->grades[$column->key] ?? '';
-                    }
+                    // Category - weighted score, with a formula that gives the gradebook's
+                    $dataRow[] = $this->categoryFormula($column, $row, $excelRowNumber);
                 } elseif ($column->type === 'calculated') {
                     if ($column->key === 'finalGrade') {
                         // If letter grade is W, UW, or I, show blank
@@ -211,6 +157,106 @@ class GradesSheet implements FromArray, ShouldAutoSize, WithEvents, WithTitle
         return $data;
     }
 
+    /**
+     * The formula for a student's weighted score in a category. It works the
+     * score out like GradebookCalculator: the category's percentage rounded to
+     * 2 decimals, times the weight, divided by 100 and rounded to 2 decimals.
+     *
+     * AVERAGE: points earned ÷ points possible over the items the student has
+     * a grade row for, where an empty cell counts as 0. PICK_HIGHEST: the best
+     * item's percentage. An empty cell counts as 0 there too, which is never
+     * above a grade, so every item is in it. Either way a category scores 0
+     * until one of its items is graded.
+     *
+     * The gradebook always scores 0 for a category with no items, with no points
+     * possible, or with an algorithm it doesn't know, so these get "=0". A plain
+     * 0 would leave the cell empty: FromArray skips values loosely equal to null.
+     */
+    protected function categoryFormula(GradesTableColumnDTO $column, GradesTableRowDTO $row, int $excelRow): string
+    {
+        $items = [];
+        foreach ($this->gradesTableDTO->columns as $index => $itemColumn) {
+            if ($itemColumn->type === 'gradeableItem' && $itemColumn->categoryId === $column->categoryId) {
+                $items[] = [
+                    'id' => $itemColumn->gradeableItemId,
+                    'column' => $index + 1,
+                    'maxPoints' => (float) $itemColumn->maxPoints,
+                ];
+            }
+        }
+
+        $percentage = null;
+
+        if ($column->algorithm === 'AVERAGE') {
+            if ($row->gradeRowItemIds !== null) {
+                $items = array_values(array_filter(
+                    $items,
+                    fn ($item) => in_array($item['id'], $row->gradeRowItemIds, true)
+                ));
+            }
+
+            $maxPoints = array_sum(array_column($items, 'maxPoints'));
+            if ($maxPoints > 0) {
+                $cells = self::cellRefs(array_column($items, 'column'), $excelRow);
+                $percentage = "SUM({$cells})/" . self::number($maxPoints) . '*100';
+            }
+        } elseif ($column->algorithm === 'PICK_HIGHEST') {
+            // An item with no max points scores 0, so leaving it out changes nothing
+            $parts = [];
+            foreach ($items as $item) {
+                if ($item['maxPoints'] > 0) {
+                    $cell = Coordinate::stringFromColumnIndex($item['column']) . $excelRow;
+                    $parts[] = "{$cell}/" . self::number($item['maxPoints']);
+                }
+            }
+            if (!empty($parts)) {
+                $percentage = 'MAX(' . implode(',', $parts) . ')*100';
+            }
+        }
+
+        if ($percentage === null) {
+            return '=0';
+        }
+
+        $weight = self::number((float) $column->weightPercent);
+
+        return "=ROUND(ROUND({$percentage},2)*{$weight}/100,2)";
+    }
+
+    /**
+     * References to cells in one row, with consecutive columns as one range:
+     * columns 3, 4, 5 and 7 on row 2 give "C2:E2,G2".
+     *
+     * @param int[] $columns Column indexes, counted from 1, in ascending order.
+     */
+    protected static function cellRefs(array $columns, int $row): string
+    {
+        $ranges = [];
+        foreach ($columns as $column) {
+            $last = array_key_last($ranges);
+            if ($last !== null && $ranges[$last][1] === $column - 1) {
+                $ranges[$last][1] = $column;
+            } else {
+                $ranges[] = [$column, $column];
+            }
+        }
+
+        return implode(',', array_map(function (array $range) use ($row) {
+            $from = Coordinate::stringFromColumnIndex($range[0]) . $row;
+            $to = Coordinate::stringFromColumnIndex($range[1]) . $row;
+
+            return $range[0] === $range[1] ? $from : "{$from}:{$to}";
+        }, $ranges));
+    }
+
+    /**
+     * A number for a formula, in plain decimals without trailing zeros.
+     */
+    protected static function number(float $value): string
+    {
+        return rtrim(rtrim(number_format($value, 10, '.', ''), '0'), '.');
+    }
+
     public function registerEvents(): array
     {
         return [
@@ -264,10 +310,12 @@ class GradesSheet implements FromArray, ShouldAutoSize, WithEvents, WithTitle
                 $sheet->setCellValue("{$labelColumn}2", 'Final Grade');
                 $sheet->getStyle("{$labelColumn}2")->getFont()->setBold(true);
 
-                // Value column, row 2: Average of Final Grade column with 2 decimal points
+                // Value column, row 2: the class average, like the gradebook's: the
+                // final grades above 0 (W, UW and I are blank), or 0 if there are none
                 if ($finalGradeColumnIndex) {
                     $finalGradeColLetter = Coordinate::stringFromColumnIndex($finalGradeColumnIndex);
-                    $sheet->setCellValue("{$valueColumn}2", "=ROUND(AVERAGE({$finalGradeColLetter}2:{$finalGradeColLetter}{$highestRow}),2)");
+                    $finalGrades = "{$finalGradeColLetter}2:{$finalGradeColLetter}{$highestRow}";
+                    $sheet->setCellValue("{$valueColumn}2", "=IF(COUNTIF({$finalGrades},\">0\")=0,0,ROUND(AVERAGEIF({$finalGrades},\">0\"),2))");
                 }
 
                 // Label column, row 3: "Curved Final Grade"
